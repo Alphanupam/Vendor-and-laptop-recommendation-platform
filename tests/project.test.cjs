@@ -1,0 +1,3 @@
+const test=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');
+test('workflow exports and JavaScript syntax',()=>{const files=fs.readdirSync('workflows').filter(x=>x.endsWith('.json'));assert.equal(files.length,5);let count=0;for(const f of files){const w=JSON.parse(fs.readFileSync('workflows/'+f));count+=w.nodes.length;for(const n of w.nodes){assert.ok(!n.credentials);if(n.parameters?.jsCode)new Function(n.parameters.jsCode);}}assert.equal(count,67);});
+test('ten database tables',()=>{const files=fs.readdirSync('database').filter(x=>x.endsWith('.csv'));assert.equal(files.length,10);for(const f of files)assert.ok(fs.readFileSync('database/'+f,'utf8').trim().length>0);});
