@@ -1,0 +1,6 @@
+"vendor_id","vendor_name","city","reliability_score","active","data_source","is_synthetic","standard_initial_reliability","custom_initial_reliability"
+"V001","TechSource Solutions","Delhi","100","true","Simulated demonstration data","true","100","100"
+"V002","Digital Enterprise Systems","Noida","100","true","Simulated demonstration data","true","100","100"
+"V003","Prime IT Solutions","Gurgaon","100","true","Simulated demonstration data","true","100","100"
+"V004","NextGen Computers","Delhi","100","true","Simulated demonstration data","true","100","100"
+"V005","Enterprise Hardware Services","Noida","100","true","Simulated demonstration data","true","100","100"
