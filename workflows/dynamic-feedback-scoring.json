@@ -1,0 +1,414 @@
+{
+  "name": "Dynamic Feedback Scoring Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Vendor Intelligence Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 101,
+          "mode": "list",
+          "cachedResultName": "Asset_Quotations",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit#gid=101"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "procurement_category",
+              "lookupValue": "STANDARD"
+            },
+            {
+              "lookupColumn": "asset_type",
+              "lookupValue": "Laptop"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        432,
+        0
+      ],
+      "id": "c4945628-525b-4e06-bb1c-0fa64dc3660c",
+      "name": "Fetch Asset Quotations",
+      "executeOnce": true,
+      "retryOnFail": true,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Vendor Intelligence Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 102,
+          "mode": "list",
+          "cachedResultName": "Associate_Feedback",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit#gid=102"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        656,
+        0
+      ],
+      "id": "c88bb4c9-4cd6-4968-990e-cfe1cf73ea1b",
+      "name": "Fetch Associate Feedback",
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// ==========================================\n// Dynamic Feedback Scoring Engine\n// Vendor Intelligence Platform\n//\n// Features:\n// - Weighted aspect ratings\n// - Usage-duration adjustment\n// - Exact duplicate detection\n// - Canonical signature duplicate detection\n// - Latest review per employee and variant\n// - Bayesian scoring\n// - Recency weighting\n// - Evidence confidence\n// ==========================================\n\n\n// 1. Retrieve Google Sheets data\n\nconst configRows = $('Fetch Scoring Config')\n  .all().map(item => item.json);\n\nconst quotations = $('Fetch Asset Quotations')\n  .all().map(item => item.json);\n\nconst feedbackRows = $('Fetch Associate Feedback')\n  .all().map(item => item.json);\n\n\n// 2. Prepare scoring configuration\n\nconst config = Object.fromEntries(\n  configRows\n    .filter(row => row.parameter)\n    .map(row => [\n      String(row.parameter).trim(),\n      row.value\n    ])\n);\n\nfunction getNumber(key, min, max) {\n\n  const raw = config[key];\n\n  if (\n    raw === undefined ||\n    raw === null ||\n    String(raw).trim() === ''\n  ) {\n    throw new Error(\n      `Missing scoring parameter: ${key}`\n    );\n  }\n\n  const value = Number(raw);\n\n  if (\n    !Number.isFinite(value) ||\n    value < min ||\n    value > max\n  ) {\n    throw new Error(\n      `Invalid scoring parameter: ${key}`\n    );\n  }\n\n  return value;\n}\n\n\n// 3. Load configuration parameters\n\nconst PRIOR_RATING = getNumber(\n  'feedback_prior_rating', 1, 5\n);\n\nconst PRIOR_STRENGTH = getNumber(\n  'feedback_prior_strength', 0.001, Infinity\n);\n\nconst HALF_LIFE_DAYS = getNumber(\n  'feedback_half_life_days', 0.001, Infinity\n);\n\nconst CONFIDENCE_SCALE = getNumber(\n  'feedback_confidence_scale', 0.001, Infinity\n);\n\nconst MODERATE_THRESHOLD = getNumber(\n  'confidence_moderate_threshold', 0, 100\n);\n\nconst HIGH_THRESHOLD = getNumber(\n  'confidence_high_threshold', 0, 100\n);\n\nif (MODERATE_THRESHOLD >= HIGH_THRESHOLD) {\n  throw new Error(\n    'Invalid confidence thresholds.'\n  );\n}\n\nconst SCORING_VERSION = 'v7';\n\nif (\n  String(config.scoring_version ?? '').trim()\n    !== SCORING_VERSION\n) {\n  throw new Error(\n    'Scoring configuration version mismatch. ' +\n    'Expected v7.'\n  );\n}\n\nconst NOW = new Date();\n\nconst DAY_MS = 24 * 60 * 60 * 1000;\n\n\n// 4. Define weighted rating methodology\n\nconst RATING_WEIGHTS = {\n  performance_rating: 0.30,\n  battery_rating: 0.30,\n  build_quality_rating: 0.20,\n  thermal_rating: 0.20\n};\n\n\n// 5. Helper functions\n\nfunction round(value, decimals = 2) {\n  return Number(value.toFixed(decimals));\n}\n\nfunction clamp(value, min, max) {\n  return Math.min(max, Math.max(min, value));\n}\n\nfunction normalizeText(value) {\n\n  return String(value ?? '')\n    .normalize('NFKC')\n    .trim()\n    .toLowerCase()\n    .replace(/\\s+/g, ' ');\n}\n\nfunction normalizeCode(value) {\n\n  return String(value ?? '')\n    .normalize('NFKC')\n    .trim()\n    .toUpperCase()\n    .replace(/[^A-Z0-9]+/g, '_')\n    .replace(/^_+|_+$/g, '');\n}\n\nfunction normalizeSignature(value) {\n\n  return [...new Set(\n\n    String(value ?? '')\n      .split('|')\n      .map(normalizeCode)\n      .filter(Boolean)\n\n  )].sort().join('|');\n}\n\n\n// 6. Usage-duration adjustment multipliers\n\nfunction getAgeMultipliers(months) {\n\n  if (months <= 18) {\n    return {\n      negative: 1.00,\n      positive: 1.00\n    };\n  }\n\n  if (months <= 24) {\n    return {\n      negative: 0.85,\n      positive: 1.05\n    };\n  }\n\n  if (months <= 36) {\n    return {\n      negative: 0.70,\n      positive: 1.15\n    };\n  }\n\n  if (months <= 48) {\n    return {\n      negative: 0.60,\n      positive: 1.25\n    };\n  }\n\n  return {\n    negative: 0.50,\n    positive: 1.30\n  };\n}\n\n\n// 7. Validate usage duration\n\nfunction parseUsageMonths(value) {\n\n  if (\n    value === null ||\n    value === undefined ||\n    String(value).trim() === ''\n  ) {\n    return null;\n  }\n\n  const months = Number(value);\n\n  if (\n    !Number.isInteger(months) ||\n    months < 0 ||\n    months > 240\n  ) {\n    return null;\n  }\n\n  return months;\n}\n\n\n// 8. Validate individual ratings\n\nfunction parseRatings(row) {\n\n  const ratings = {};\n\n  for (const field of\n    Object.keys(RATING_WEIGHTS)) {\n\n    const raw = row[field];\n\n    if (\n      raw === null ||\n      raw === undefined ||\n      String(raw).trim() === ''\n    ) {\n\n      ratings[field] = null;\n\n      continue;\n    }\n\n    const rating = Number(raw);\n\n    if (\n      !Number.isInteger(rating) ||\n      rating < 1 ||\n      rating > 5\n    ) {\n      return null;\n    }\n\n    ratings[field] = rating;\n  }\n\n  return ratings;\n}\n\n\n// 9. Calculate age-adjusted overall rating\n\nfunction calculateOverallRating(\n  ratings,\n  usageMonths\n) {\n\n  const multipliers =\n    getAgeMultipliers(usageMonths);\n\n  let weightedSum = 0;\n  let totalWeight = 0;\n\n  for (const [field, weight] of\n    Object.entries(RATING_WEIGHTS)) {\n\n    const rating = ratings[field];\n\n    // Exclude unmentioned aspects\n\n    if (rating === null) {\n      continue;\n    }\n\n    let adjustedRating = rating;\n\n    // Age adjustment applies only to\n    // battery and build quality\n\n    if (\n      field === 'battery_rating' ||\n      field === 'build_quality_rating'\n    ) {\n\n      const multiplier =\n        rating < 3\n\n          ? multipliers.negative\n\n          : multipliers.positive;\n\n      adjustedRating = clamp(\n\n        3 + (rating - 3) * multiplier,\n\n        1,\n\n        5\n      );\n    }\n\n    weightedSum += adjustedRating * weight;\n\n    totalWeight += weight;\n  }\n\n  if (totalWeight === 0) {\n    return null;\n  }\n\n  return round(\n    weightedSum / totalWeight,\n    2\n  );\n}\n\n\n// 10. Retrieve unique laptop variants\n\nconst variantIds = new Set(\n\n  quotations\n\n    .filter(row =>\n\n      String(row.asset_type ?? '')\n        .trim()\n        .toLowerCase() === 'laptop'\n\n    )\n\n    .map(row =>\n\n      String(row.variant_id ?? '').trim()\n\n    )\n\n    .filter(Boolean)\n);\n\nif (variantIds.size === 0) {\n\n  throw new Error(\n    'No laptop variants found.'\n  );\n}\n\n\n// 11. Validate historical feedback\n\nconst validFeedback = [];\n\nfor (const row of feedbackRows) {\n\n  const associateId =\n    normalizeText(row.associate_id);\n\n  const variantId = String(\n    row.variant_id ?? ''\n  ).trim();\n\n  const status = String(\n    row.analysis_status ?? ''\n  ).trim().toUpperCase();\n\n  if (\n    !associateId ||\n    !variantIds.has(variantId) ||\n    status !== 'CONFIRMED'\n  ) {\n    continue;\n  }\n\n  const usageMonths =\n    parseUsageMonths(row.usage_months);\n\n  if (usageMonths === null) {\n    continue;\n  }\n\n  const ratings = parseRatings(row);\n\n  if (ratings === null) {\n    continue;\n  }\n\n  const rating = calculateOverallRating(\n    ratings,\n    usageMonths\n  );\n\n  if (rating === null) {\n    continue;\n  }\n\n  const timestamp = new Date(\n    row.submitted_at ?? ''\n  ).getTime();\n\n  if (\n    !Number.isFinite(timestamp) ||\n    timestamp > NOW.getTime()\n  ) {\n    continue;\n  }\n\n  const signature =\n    normalizeSignature(\n      row.feedback_signature\n    );\n\n  const signatureCodes =\n    signature.split('|').filter(Boolean);\n\n  // Uncertain signatures must not be used\n  // for automatic semantic rejection.\n\n  const reliableSignature =\n\n    signature !== '' &&\n\n    !signatureCodes.some(code =>\n\n      code.startsWith('OTHER_') ||\n\n      code === 'HARDWARE_FAULT_UNSPECIFIED'\n\n    );\n\n  validFeedback.push({\n\n    feedback_id:\n      String(row.feedback_id ?? ''),\n\n    associate_id: associateId,\n\n    variant_id: variantId,\n\n    usage_months: usageMonths,\n\n    comments: normalizeText(row.comments),\n\n    ratings,\n\n    rating,\n\n    signature,\n\n    reliable_signature: reliableSignature,\n\n    timestamp\n\n  });\n}\n\n\n// 12. Sort feedback chronologically\n\n// Oldest first prevents duplicate submissions\n// from artificially refreshing review recency.\n\nvalidFeedback.sort(\n  (a, b) => a.timestamp - b.timestamp\n);\n\n\n// 13. Remove historical duplicates\n\nconst seenExactDuplicates = new Set();\n\nconst seenSemanticDuplicates = new Set();\n\nconst latestFeedback = new Map();\n\nfor (const review of validFeedback) {\n\n  // Identity scope\n\n  const identity = [\n\n    review.associate_id,\n\n    review.variant_id,\n\n    review.usage_months\n\n  ];\n\n  // Exact normalized text comparison\n\n  const exactKey = JSON.stringify([\n\n    ...identity,\n\n    review.comments\n\n  ]);\n\n  const exactDuplicate =\n\n    review.comments !== '' &&\n\n    seenExactDuplicates.has(exactKey);\n\n  // Canonical signature comparison\n\n  const semanticKey = JSON.stringify([\n\n    ...identity,\n\n    review.signature,\n\n    review.ratings.performance_rating,\n\n    review.ratings.battery_rating,\n\n    review.ratings.build_quality_rating,\n\n    review.ratings.thermal_rating\n\n  ]);\n\n  const semanticDuplicate =\n\n    review.reliable_signature &&\n\n    seenSemanticDuplicates.has(semanticKey);\n\n  // Ignore duplicates completely\n\n  if (exactDuplicate || semanticDuplicate) {\n    continue;\n  }\n\n  // Register unique feedback\n\n  if (review.comments !== '') {\n    seenExactDuplicates.add(exactKey);\n  }\n\n  if (review.reliable_signature) {\n    seenSemanticDuplicates.add(semanticKey);\n  }\n\n  // Retain latest unique review\n  // per employee and laptop variant\n\n  const employeeVariantKey = JSON.stringify([\n\n    review.associate_id,\n\n    review.variant_id\n\n  ]);\n\n  const previous =\n    latestFeedback.get(employeeVariantKey);\n\n  if (\n    !previous ||\n    review.timestamp >= previous.timestamp\n  ) {\n\n    latestFeedback.set(\n      employeeVariantKey,\n      review\n    );\n  }\n}\n\n\n// 14. Group feedback by laptop variant\n\nconst groupedFeedback = new Map();\n\nfor (const variantId of variantIds) {\n\n  groupedFeedback.set(variantId, []);\n}\n\nfor (const review of latestFeedback.values()) {\n\n  groupedFeedback\n    .get(review.variant_id)\n    .push(review);\n}\n\n\n// 15. Calculate feedback scores\n\nconst results = [];\n\nfor (const variantId of\n  [...variantIds].sort()) {\n\n  const reviews =\n    groupedFeedback.get(variantId) || [];\n\n  const totalReviews = reviews.length;\n\n  let positiveReviews = 0;\n  let neutralReviews = 0;\n  let negativeReviews = 0;\n\n  let rawRatingSum = 0;\n  let weightedRatingSum = 0;\n  let effectiveReviewCount = 0;\n\n  let latestReviewTimestamp = null;\n const aspects=Object.fromEntries(Object.keys(RATING_WEIGHTS).map(k=>[k,{sum:0,weight:0}]));\n\n\n  // 16. Apply sentiment and recency weighting\n\n  for (const review of reviews) {\n\n    const rating = review.rating;\n\n    rawRatingSum += rating;\n\n    if (rating >= 4) {\n\n      positiveReviews++;\n\n    } else if (rating <= 2) {\n\n      negativeReviews++;\n\n    } else {\n\n      neutralReviews++;\n    }\n\n    // Review recency is different from\n    // laptop usage duration.\n\n    const ageDays = Math.max(\n\n      0,\n\n      (NOW.getTime() - review.timestamp)\n        / DAY_MS\n    );\n\n    const recencyWeight = Math.pow(\n\n      2,\n\n      -ageDays / HALF_LIFE_DAYS\n    );\n\n    for(const [k,v] of Object.entries(review.ratings)){if(v!==null){aspects[k].sum+=v*recencyWeight;aspects[k].weight+=recencyWeight;}}\n    weightedRatingSum +=\n\n      rating * recencyWeight;\n\n    effectiveReviewCount +=\n\n      recencyWeight;\n\n    if (\n      latestReviewTimestamp === null ||\n      review.timestamp > latestReviewTimestamp\n    ) {\n\n      latestReviewTimestamp =\n        review.timestamp;\n    }\n  }\n\n\n  // 17. Calculate average adjusted rating\n\n  const averageRating =\n\n    totalReviews > 0\n\n      ? rawRatingSum / totalReviews\n\n      : null;\n\n\n  // 18. Bayesian weighted rating\n\n  const bayesianRating =\n\n    (\n      weightedRatingSum +\n\n      PRIOR_RATING * PRIOR_STRENGTH\n    )\n\n    /\n\n    (\n      effectiveReviewCount +\n\n      PRIOR_STRENGTH\n    );\n\n\n  // 19. Normalize rating to 0-100\n\n  const feedbackScore = clamp(\n\n    ((bayesianRating - 1) / 4) * 100,\n\n    0,\n\n    100\n  );\n\n\n  // 20. Calculate evidence confidence\n\n  const confidenceScore = clamp(\n\n    100 * (\n\n      1 - Math.exp(\n\n        -effectiveReviewCount /\n        CONFIDENCE_SCALE\n      )\n    ),\n\n    0,\n\n    100\n  );\n\n\n  // 21. Determine confidence level\n\n  let feedbackConfidence = 'NONE';\n\n  if (totalReviews > 0) {\n\n    if (confidenceScore >= HIGH_THRESHOLD) {\n\n      feedbackConfidence = 'HIGH';\n\n    } else if (\n      confidenceScore >= MODERATE_THRESHOLD\n    ) {\n\n      feedbackConfidence = 'MODERATE';\n\n    } else {\n\n      feedbackConfidence = 'LOW';\n    }\n  }\n\n\n  // 22. Prepare Google Sheets output\n\n  results.push({\n\n    json: {\n\n      variant_id: variantId,\n      ...Object.fromEntries(Object.entries(aspects).map(([k,v])=>['average_'+k,v.weight>0?round(v.sum/v.weight,2):''])),\n      total_reviews: totalReviews,\n\n      positive_reviews: positiveReviews,\n\n      neutral_reviews: neutralReviews,\n\n      negative_reviews: negativeReviews,\n\n      average_rating:\n\n        averageRating === null\n\n          ? null\n\n          : round(averageRating, 2),\n\n      feedback_score:\n\n        totalReviews === 0 ? 100 : round(feedbackScore, 2),\n\n      updated_at:\n\n        NOW.toISOString(),\n\n      feedback_confidence:\n\n        feedbackConfidence,\n\n      effective_review_count:\n\n        round(effectiveReviewCount, 4),\n\n      confidence_score:\n\n        round(confidenceScore, 2),\n\n      latest_review_at:\n\n        latestReviewTimestamp === null\n\n          ? null\n\n          : new Date(\n              latestReviewTimestamp\n            ).toISOString(),\n\n      scoring_version:\n\n        SCORING_VERSION\n    }\n  });\n}\n\n\n// 23. Return one item per laptop variant\n\nreturn results;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "8f9acc1a-ad3e-4494-8a42-ea8193cca5d1",
+      "name": "Calculate Feedback Scores",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Vendor Intelligence Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 111,
+          "mode": "list",
+          "cachedResultName": "Scoring_Config",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit#gid=111"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "b7fff1ba-4526-458d-b754-8e26255fbdbc",
+      "name": "Fetch Scoring Config",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "f3c5ad4e-eeaa-4d78-b216-38bed12f8dc6",
+      "name": "Daily Feedback Recalculation"
+    },
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -16,
+        192
+      ],
+      "id": "39ef0072-4069-4990-a5e8-37047ba12607",
+      "name": "Feedback Update Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_SPREADSHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Vendor Intelligence Database",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 110,
+          "mode": "list",
+          "cachedResultName": "Feedback_Summary",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_SPREADSHEET_ID/edit#gid=110"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "variant_id"
+          ],
+          "schema": [
+            {
+              "id": "variant_id",
+              "displayName": "variant_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "total_reviews",
+              "displayName": "total_reviews",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "positive_reviews",
+              "displayName": "positive_reviews",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "neutral_reviews",
+              "displayName": "neutral_reviews",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "negative_reviews",
+              "displayName": "negative_reviews",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "average_rating",
+              "displayName": "average_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "feedback_score",
+              "displayName": "feedback_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated_at",
+              "displayName": "updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "feedback_confidence",
+              "displayName": "feedback_confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "effective_review_count",
+              "displayName": "effective_review_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "confidence_score",
+              "displayName": "confidence_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "latest_review_at",
+              "displayName": "latest_review_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "scoring_version",
+              "displayName": "scoring_version",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "average_performance_rating",
+              "displayName": "average_performance_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "average_battery_rating",
+              "displayName": "average_battery_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "average_build_quality_rating",
+              "displayName": "average_build_quality_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "average_thermal_rating",
+              "displayName": "average_thermal_rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1104,
+        0
+      ],
+      "id": "d7bf51a2-633a-4c65-8d4d-249e556e5885",
+      "name": "Update Feedback Summary"
+    }
+  ],
+  "connections": {
+    "Fetch Asset Quotations": {
+      "main": [
+        [
+          {
+            "node": "Fetch Associate Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Associate Feedback": {
+      "main": [
+        [
+          {
+            "node": "Calculate Feedback Scores",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Scoring Config": {
+      "main": [
+        [
+          {
+            "node": "Fetch Asset Quotations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Feedback Recalculation": {
+      "main": [
+        [
+          {
+            "node": "Fetch Scoring Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Feedback Scores": {
+      "main": [
+        [
+          {
+            "node": "Update Feedback Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Feedback Update Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Scoring Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
