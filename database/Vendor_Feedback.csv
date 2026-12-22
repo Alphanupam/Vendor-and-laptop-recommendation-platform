@@ -1,0 +1,1 @@
+"feedback_id","employee_id","department","vendor_id","purchase_reference_id","quantity_purchased","purchase_completion_date","comments","delivery_rating","cost_rating","fulfilment_rating","compliance_rating","support_rating","quotation_accuracy_rating","overall_rating","pros","cons","analysis_status","feedback_signature","langsmith_run_id","submitted_at","procurement_category"
