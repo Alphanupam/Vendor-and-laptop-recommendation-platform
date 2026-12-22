@@ -1,0 +1,1 @@
+return $input.all().map((item,i)=>({json:{...item.json,_trace_start:new Date().toISOString()},pairedItem:{item:i}}));
