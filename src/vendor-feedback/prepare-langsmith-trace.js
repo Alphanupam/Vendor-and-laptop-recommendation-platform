@@ -1,0 +1,1 @@
+return $input.all().map((item,i)=>({json:{...item.json,_trace_id:'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.floor(Math.random()*16);return (c==='x'?r:(r&3)|8).toString(16)}),_trace_start:new Date().toISOString()},pairedItem:{item:i}}));
